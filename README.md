@@ -11,7 +11,8 @@ Long-running agent tasks can take many minutes. If macOS decides the machine is 
 - The plugin subscribes to OpenCode session events and tracks which sessions are busy (including sub-agent / child sessions).
 - A session is counted as busy on `session.execution.started` and removed on `session.execution.succeeded`, `session.execution.failed`, or `session.execution.interrupted` (OpenCode 2.1.x). Older servers that emit `session.status` (`busy`/`retry` → busy, `idle` → idle), `session.idle`, or `session.deleted` are still handled.
 - While at least one session is busy, a single `/usr/bin/caffeinate -i -w <pid>` process runs, where `<pid>` is the OpenCode process. `-i` prevents idle system sleep.
-- When all sessions are idle, `caffeinate` is terminated and normal sleep behaviour resumes.
+- When all sessions are idle, `caffeinate` is terminated after a grace period (default 2 minutes) and normal sleep behaviour resumes. If a session becomes busy again within the grace period, the same `caffeinate` keeps running. This covers the short gaps between agent steps, where releasing and re-creating the assertion could let macOS idle-sleep in between.
+- When the plugin shuts down, `caffeinate` is released immediately.
 - Because of `-w <pid>`, `caffeinate` also exits on its own if OpenCode quits or crashes, so no stray assertion is left behind.
 
 No `sudo`, no `pmset` changes, no dependencies beyond the OpenCode plugin API.
@@ -29,11 +30,28 @@ Add the package to `plugins` in `~/.config/opencode/opencode.json`:
 
 ```json
 {
-  "plugins": ["@bayu06/opencode-keep-awake@0.1.0"]
+  "plugins": ["@bayu06/opencode-keep-awake@0.1.1"]
 }
 ```
 
 Then restart OpenCode.
+
+### Options
+
+| Option    | Type   | Default  | Description |
+| --------- | ------ | -------- | ----------- |
+| `graceMs` | number | `120000` | Milliseconds to keep `caffeinate` running after every session is idle. `0` releases it immediately (0.1.0 behaviour). Invalid or negative values fall back to the default. |
+
+```json
+{
+  "plugins": [
+    {
+      "package": "@bayu06/opencode-keep-awake@0.1.1",
+      "options": { "graceMs": 300000 }
+    }
+  ]
+}
+```
 
 ### As a local file
 
@@ -59,7 +77,7 @@ While an agent is working, run:
 pmset -g assertions | grep caffeinate
 ```
 
-A `caffeinate` assertion (`PreventUserIdleSystemSleep`) should be listed. Once all sessions are idle, run the command again; the entry should be gone.
+A `caffeinate` assertion (`PreventUserIdleSystemSleep`) should be listed. Once all sessions have been idle longer than the grace period (2 minutes by default), run the command again; the entry should be gone.
 
 ## Limitations
 
